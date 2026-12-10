@@ -23,21 +23,21 @@ function startLabel(book: BookDetail) {
   return book.settings.scope === "whole" ? "Processar o livro completo" : "Processar os capítulos escolhidos"
 }
 
-function FilesCard() {
+function FilesCard({ portugueseOnly = false }: { portugueseOnly?: boolean }) {
   return (
     <Card variant="outline" aria-labelledby="arquivos-titulo">
       <CardTitle id="arquivos-titulo">Seus arquivos</CardTitle>
       <ul className="rv-summary">
         <li className="rv-summary__row"><span>Livro revisado em português</span><span className="rv-muted">Ainda não está pronto</span></li>
-        <li className="rv-summary__row"><span>Livro em espanhol</span><span className="rv-muted">Ainda não está pronto</span></li>
+        {!portugueseOnly && <li className="rv-summary__row"><span>Livro em espanhol</span><span className="rv-muted">Ainda não está pronto</span></li>}
       </ul>
-      <p className="rv-muted">Os dois arquivos Word aparecem aqui para baixar quando as quatro etapas terminarem.</p>
+      <p className="rv-muted">{portugueseOnly ? "O Word revisado aparece aqui quando o trabalho terminar." : "Os dois arquivos Word aparecem aqui para baixar quando o processamento terminar."}</p>
     </Card>
   )
 }
 
 /** pronto-para-comecar: imported, nothing reviewed yet. */
-export function ReadyScreen({ book, busy, go, onStart, otherBook }: BookScreenProps & { onStart: () => void; otherBook?: { name: string; onFollow: () => void } }) {
+export function ReadyScreen({ book, busy, go, onStart, onStartSpanish, onStartSelective, onStartPortuguese, otherBook }: BookScreenProps & { onStart: () => void; onStartSpanish?: () => void; onStartSelective?: () => void; onStartPortuguese?: () => void; otherBook?: { name: string; onFollow: () => void } }) {
   const mobile = useIsMobile()
   const locked = Boolean(otherBook)
   const terms = Object.keys(book.glossary).length
@@ -58,6 +58,15 @@ export function ReadyScreen({ book, busy, go, onStart, otherBook }: BookScreenPr
           <SummaryRows items={items} />
           <Button variant="primary" size="lg" block onClick={onStart} disabled={busy || locked} aria-describedby="comecar-ajuda">{startLabel(book)}</Button>
           <p id="comecar-ajuda" className="rv-small rv-muted">{otherBook ? "Disponível quando o outro livro terminar ou for pausado." : "Livros longos levam um bom tempo. Você pode pausar e continuar depois sem perder nada."}</p>
+          {onStartSelective && <div className="rv-stack rv-stack--xs">
+            <Button block onClick={onStartSelective} disabled={busy || locked} aria-describedby="amostra-ajuda">Revisar e traduzir com conferência por amostragem</Button>
+            <p id="amostra-ajuda" className="rv-small rv-muted">O Revisor confere a estrutura de todo o texto e faz uma segunda leitura na amostra e nos trechos sinalizados.</p>
+          </div>}
+          {onStartPortuguese && <Button block onClick={onStartPortuguese} disabled={busy || locked}>Revisar só o português</Button>}
+          {onStartSpanish && <div className="rv-stack rv-stack--xs">
+            <Button block onClick={onStartSpanish} disabled={busy || locked} aria-describedby="espanhol-ajuda">Traduzir português já revisado</Button>
+            <p id="espanhol-ajuda" className="rv-small rv-muted">Use o texto do Word como está. O Revisor vai traduzir e conferir o espanhol.</p>
+          </div>}
         </Card>}
         side={mobile ? undefined : <Card variant="outline" aria-labelledby="etapas-titulo">
           <CardTitle id="etapas-titulo">As quatro etapas</CardTitle>
@@ -87,8 +96,12 @@ export function ProgressScreen({ book, busy, go, onPause }: BookScreenProps & { 
   const now = useNow()
   const job = book.job
   const stopping = job?.status === "stopping"
-  const stage = Math.min(stageOf(book.progress), 3)
-  const list = steps(book.progress, true).map(step => step.state !== "current" ? step : {
+  const firstStage = job?.task === "automatic-es" ? 2 : 0
+  const portugueseOnly = job?.task === "automatic-pt"
+  const endStage = portugueseOnly ? 2 : 4
+  const writingFiles = stageOf(book.progress) >= endStage
+  const stage = Math.max(firstStage, Math.min(stageOf(book.progress), endStage - 1)) - firstStage
+  const list = steps(book.progress, true).slice(firstStage, endStage).map(step => step.state !== "current" ? step : {
     ...step, working: !stopping,
     detail: <span className="rv-num" aria-live="polite">
       {job?.phase_total ? `${job.phase_processed ?? 0} de ${job.phase_total} trechos` : "Preparando os trechos"}
@@ -101,15 +114,15 @@ export function ProgressScreen({ book, busy, go, onPause }: BookScreenProps & { 
       <Columns
         main={<Card aria-labelledby="andamento-titulo">
           <div role="status" className="rv-stack rv-stack--xs">
-            <p className="ui-label rv-accent">Etapa {stage + 1} de 4</p>
-            <CardTitle id="andamento-titulo" main>{stageTitle(book.progress, true)}</CardTitle>
+            <p className="ui-label rv-accent">Etapa {stage + 1} de {list.length}</p>
+            <CardTitle id="andamento-titulo" main>{writingFiles ? "Preparando o Word" : stageTitle(book.progress, true)}</CardTitle>
             <p className="rv-muted">O progresso é salvo a cada trecho. Se precisar parar, é só continuar depois.</p>
           </div>
           <Steps steps={list} />
-          {stageOf(book.progress) === 4 && !stopping && (
+          {writingFiles && !stopping && (
             <p className="rv-status-row" aria-live="polite">
               <Spinner size={18} />
-              <span>Gerando e conferindo os dois arquivos Word{job?.started_at ? ` · trabalhando há ${since(Math.max(0, now / 1000 - job.started_at))}` : ""}</span>
+              <span>{portugueseOnly ? "Gerando o Word revisado" : "Gerando e conferindo os dois arquivos Word"}{job?.started_at ? ` · trabalhando há ${since(Math.max(0, now / 1000 - job.started_at))}` : ""}</span>
             </p>
           )}
           <div className="rv-stack rv-stack--xs">
@@ -118,7 +131,7 @@ export function ProgressScreen({ book, busy, go, onPause }: BookScreenProps & { 
           </div>
         </Card>}
         side={<>
-          {mobile ? <p className="rv-muted">Quando as quatro etapas terminarem, os dois arquivos Word aparecem aqui para baixar.</p> : <FilesCard />}
+          <FilesCard portugueseOnly={portugueseOnly} />
           <Button block onClick={() => go("conferir")}>Ver o texto e as correções</Button>
         </>}
       />
@@ -127,22 +140,24 @@ export function ProgressScreen({ book, busy, go, onPause }: BookScreenProps & { 
 }
 
 /** livro-pronto: both Word files ready. */
-export function DoneScreen({ book, busy, go, onDownload }: BookScreenProps & { onDownload: (language: "pt-BR" | "es") => void }) {
+export function DoneScreen({ book, busy, go, onDownload, onTranslate }: BookScreenProps & { onDownload: (language: "pt-BR" | "es") => void; onTranslate: () => void }) {
   const notes = book.editorial_notes?.length ?? 0
   const unread = book.editorial_notes?.filter(note => !note.read).length ?? 0
+  const spanishOnly = book.job?.task === "automatic-es"
+  const portugueseOnly = !book.automatic_result?.files.es
   return (
     <>
       <PageTitle eyebrow="Livro aberto">{book.name}</PageTitle>
       <Columns
         main={<Card aria-labelledby="pronto-titulo">
           <div role="status" className="rv-status-row"><StatusIcon /><CardTitle id="pronto-titulo">Seu livro está pronto</CardTitle></div>
-          <p className="rv-muted">Revisado em português e traduzido para o espanhol da América Latina. Seus arquivos originais não foram alterados.</p>
+          <p className="rv-muted">{portugueseOnly ? "A revisão em português foi concluída." : spanishOnly ? "A tradução para o espanhol da América Latina foi concluída." : "Revisado em português e traduzido para o espanhol da América Latina."}</p>
           <div className="rv-stack rv-stack--sm">
-            <Button variant="primary" size="lg" block className="rv-btn--start" onClick={() => onDownload("es")} disabled={busy}>
+            {!portugueseOnly && <Button variant="primary" size="lg" block className="rv-btn--start" onClick={() => onDownload("es")} disabled={busy}>
               <DownloadIcon size={20} aria-hidden="true" /><span className="rv-btn__text"><span>Baixar o livro em espanhol</span><span className="rv-btn__sub">Arquivo Word</span></span>
-            </Button>
-            <Button size="lg" block className="rv-btn--start" onClick={() => onDownload("pt-BR")} disabled={busy}>
-              <DownloadIcon size={20} aria-hidden="true" /><span className="rv-btn__text"><span>Baixar o livro revisado em português</span><span className="rv-btn__sub rv-muted">Arquivo Word</span></span>
+            </Button>}
+            <Button variant={portugueseOnly ? "primary" : "secondary"} size="lg" block className="rv-btn--start" onClick={() => onDownload("pt-BR")} disabled={busy}>
+              <DownloadIcon size={20} aria-hidden="true" /><span className="rv-btn__text"><span>{spanishOnly ? "Baixar o Word em português" : "Baixar o livro revisado em português"}</span><span className="rv-btn__sub rv-muted">Arquivo Word</span></span>
             </Button>
           </div>
           <p className="rv-small rv-muted">A formatação do Word foi preservada. A paginação pode mudar por causa do texto traduzido.</p>
@@ -154,6 +169,7 @@ export function DoneScreen({ book, busy, go, onDownload }: BookScreenProps & { o
             <Button block onClick={() => go("observacoes")}>{unread ? "Ler as observações" : "Ver as observações"}</Button>
           </Card>}
           <div className={cn("rv-stack", "rv-stack--sm")}>
+            {portugueseOnly && <Button block onClick={onTranslate} disabled={busy}>Traduzir o português revisado</Button>}
             <Button block onClick={() => go("conferir")}>Ver o texto e as correções</Button>
             <Button block onClick={() => go("novo-livro")}>Começar outro livro</Button>
           </div>
@@ -167,7 +183,11 @@ type StoppedProps = BookScreenProps & { onContinue: () => void; disabled: boolea
 
 /** pausado and parou-no-meio: saved work, nothing running. */
 export function StoppedScreen({ book, busy, go, onContinue, disabled, failed }: StoppedProps & { failed: boolean }) {
-  const stage = Math.min(stageOf(book.progress), 3)
+  const firstStage = book.job?.task === "automatic-es" ? 2 : 0
+  const portugueseOnly = book.job?.task === "automatic-pt"
+  const endStage = portugueseOnly ? 2 : 4
+  const stage = Math.max(firstStage, Math.min(stageOf(book.progress), endStage - 1)) - firstStage
+  const list = steps(book.progress, false).slice(firstStage, endStage)
   return (
     <>
       <PageTitle eyebrow="Livro aberto">{book.name}</PageTitle>
@@ -177,16 +197,16 @@ export function StoppedScreen({ book, busy, go, onContinue, disabled, failed }: 
             <div role="status" className="rv-status-row"><StatusIcon alert /><CardTitle id="parado-titulo">O trabalho parou no meio</CardTitle></div>
             <p className="rv-muted">Pode ter sido o computador desligando ou a internet caindo. O que já foi feito está salvo.</p>
           </> : <div role="status" className="rv-stack rv-stack--xs">
-            <p className="ui-label rv-muted">Pausado na etapa {stage + 1} de 4</p>
+            <p className="ui-label rv-muted">Pausado na etapa {stage + 1} de {list.length}</p>
             <CardTitle id="parado-titulo" main>O trabalho está pausado</CardTitle>
             <p className="rv-muted">Está tudo salvo. É só continuar quando quiser.</p>
           </div>}
-          <Steps steps={steps(book.progress, false)} />
+          <Steps steps={list} />
           <Button variant="primary" size="lg" block onClick={onContinue} disabled={busy || disabled}>{failed ? "Continuar de onde parou" : "Continuar"}</Button>
           {disabled && <p className="rv-small rv-muted">Disponível quando o outro livro terminar ou for pausado.</p>}
         </Card>}
         side={<>
-          <FilesCard />
+          <FilesCard portugueseOnly={portugueseOnly} />
           <Button block onClick={() => go("conferir")}>Ver o texto e as correções</Button>
         </>}
       />
@@ -243,7 +263,7 @@ export function AttentionScreen({ book, busy, onContinue, disabled, onOpenChunk,
         </Card>}
         side={<Card variant="outline" aria-labelledby="como-titulo">
           <CardTitle id="como-titulo">Como está o livro</CardTitle>
-          <Steps steps={steps(book.progress, false)} />
+          <Steps steps={steps(book.progress, false).slice(book.job?.task === "automatic-es" ? 2 : 0)} />
           <p className="rv-muted">Os arquivos Word só ficam prontos quando todos os trechos estiverem completos.</p>
         </Card>}
       />

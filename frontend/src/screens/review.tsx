@@ -137,7 +137,7 @@ export function ReviewScreen({ book, pane, onPane, onBack, onChunk, onList, onAd
         </div>}
         {pane === "original" && <p className="rv-muted">Como você escreveu, antes da revisão</p>}
         {pane === "spanish" && chunk.translations && <div className="rv-stack rv-stack--xs">
-          <strong>{chunk.spanish_checked ? "Espanhol já revisado neste trecho" : "Espanhol traduzido, ainda sem a revisão final"}</strong>
+          <strong>{chunk.spanish_check_method === "software" ? "Estrutura da tradução conferida" : chunk.spanish_checked ? "Espanhol já revisado neste trecho" : "Espanhol traduzido, ainda sem a revisão final"}</strong>
           <div><TextLink onClick={onAdjust}>Ajustar o espanhol</TextLink></div>
         </div>}
       </>} />

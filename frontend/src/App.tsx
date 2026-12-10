@@ -121,12 +121,18 @@ function App() {
     if (book?.current?.translations && view === "ajustar-espanhol") return <AdjustSpanishScreen key={`${book.current.id}-${book.revision}`} book={book} busy={busy} onBack={() => { setPane("spanish"); inBook("conferir") }} save={save} />
     if (!book) return <LoadingScreen book />
     if (view) return <ReviewScreen book={book} pane={pane} onPane={setPane} onBack={back} onChunk={showChunk} onList={() => inBook("trechos")} onAdjust={() => inBook("ajustar-espanhol")} />
-    if (screen === "pronto-para-comecar") return <ReadyScreen book={book} busy={busy} go={go} onStart={() => books.action("start", { task: "automatic" })} />
+    if (screen === "pronto-para-comecar") return <ReadyScreen book={book} busy={busy} go={go}
+      onStart={() => books.action("start", { task: "automatic" })}
+      onStartSelective={() => books.action("start", { task: "automatic-selective" })}
+      onStartPortuguese={() => books.action("start", { task: "automatic-pt" })}
+      onStartSpanish={() => books.action("start", { task: "automatic-es" })} />
     if (screen === "outro-livro") return <ReadyScreen book={book} busy={busy} go={go} onStart={() => undefined} otherBook={otherBook && { name: otherBook.name, onFollow: () => openBook(otherBook.id) }} />
     if (screen === "acompanhar") return <ProgressScreen book={book} busy={busy} go={go} onPause={() => books.action("stop")} />
-    if (screen === "livro-pronto") return <DoneScreen book={book} busy={busy} go={go} onDownload={language => void books.download(language)} />
+    if (screen === "livro-pronto") return <DoneScreen book={book} busy={busy} go={go} onDownload={language => void books.download(language)}
+      onTranslate={() => books.action("start", { task: "automatic-es" })} />
     const other = Boolean(books.activeProjectId && books.activeProjectId !== book.id)
-    const resume = () => books.action("start", { task: "automatic" })
+    const task = book.job?.task
+    const resume = () => books.action("start", { task: task?.startsWith("automatic") ? task : "automatic" })
     if (screen === "pausado" || screen === "parou-no-meio") return <StoppedScreen book={book} busy={busy} go={go} onContinue={resume} disabled={other} failed={screen === "parou-no-meio"} />
     if (screen === "precisa-de-atencao") return <AttentionScreen book={book} busy={busy} go={go} onContinue={resume} disabled={other} onOpenChunk={openChunk}
       onManual={chunkId => go("revisar-manual", chunkId)} onSpanish={chunkId => go("escrever-espanhol", chunkId)}
