@@ -1,8 +1,8 @@
 import assert from "node:assert/strict"
 import { test } from "node:test"
 
-import { bookScreen, openProblems, stageOf, stageTitle, steps } from "./screens.ts"
-import type { BookDetail, ProgressState } from "../book-types"
+import { authorSpanishRows, bookScreen, openProblems, stageOf, stageTitle, steps } from "./screens.ts"
+import type { BookChunk, BookDetail, ProgressState } from "../book-types"
 
 const progress = (values: Partial<ProgressState> = {}): ProgressState => ({
   draft_paragraphs: 0, draft_percent: 0, total_paragraphs: 10, approved_paragraphs: 0, translated_paragraphs: 0,
@@ -71,6 +71,18 @@ test("a chunk the author already finished leaves the attention list without anot
       { chunk_id: "c2", phase: "Revisão do espanhol", message: "Pendência." }] },
   })
   assert.deepEqual(openProblems(detail).map(problem => problem.chunk_id), ["c2"])
+})
+
+test("manual Spanish shows only unhandled paragraphs in their original positions", () => {
+  const chunk = {
+    paragraphs: [{ id: 1, text: "Um", style: "" }, { id: 2, text: "Dois", style: "" }, { id: 3, text: "Três", style: "" }],
+    revised: { "1": "Um", "2": "Dois ajustado", "3": "Três" },
+  } satisfies Pick<BookChunk, "paragraphs" | "revised">
+  const pending = { model_translations: { "1": "Uno", "3": "Tres" }, author_paragraphs: ["2"] }
+  assert.deepEqual(authorSpanishRows({ ...chunk, ...pending }).rows, [{ id: "2", position: 2, source: "Dois ajustado" }])
+  assert.deepEqual(authorSpanishRows(chunk).rows.map(row => row.id), ["1", "2", "3"])
+  assert.deepEqual(authorSpanishRows({ ...chunk, model_translations: {}, author_paragraphs: ["1", "2", "3"] }).rows.map(row => row.id), ["1", "2", "3"])
+  assert.deepEqual(authorSpanishRows({ ...chunk, ...pending, translations: { "1": "Uno", "2": "Dos", "3": "Tres" } }).rows.map(row => row.id), ["1", "2", "3"])
 })
 
 test("after the four stages a running job says it is preparing the Word files", () => {
