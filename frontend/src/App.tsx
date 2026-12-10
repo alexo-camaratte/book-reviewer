@@ -8,6 +8,7 @@ import { setManual, useManual } from "@/lib/manual"
 import { useIsMobile } from "@/lib/viewport"
 import { AttentionScreen, DoneScreen, ProgressScreen, ReadyScreen, StoppedScreen, type BookView } from "@/screens/book"
 import { BooksScreen } from "@/screens/books"
+import { LayoutScreen } from "@/screens/layout"
 import { AuthorEditScreen, AuthorReviewScreen, AuthorSpanishScreen, ManualAdjustScreen, ManualChunkScreen, ManualRefuseScreen, ManualScreen } from "@/screens/manual"
 import { AlertsScreen, ChaptersScreen, GlossaryScreen, InstructionsScreen, NotesScreen, OptionsScreen } from "@/screens/options"
 import { AdjustPortugueseScreen, AdjustSpanishScreen, ChunksScreen, ReviewScreen, type Pane } from "@/screens/review"
@@ -107,6 +108,9 @@ function App() {
     if (book && view === "glossario") return <GlossaryScreen key={`${book.id}-${book.revision}`} book={book} busy={busy} onBack={back} save={save} />
     if (book && view === "alertas") return <AlertsScreen book={book} onBack={back} onOpenChunk={openChunk} />
     if (book && view === "observacoes") return <NotesScreen book={book} busy={busy} onBack={back} onOpenChunk={openChunk} onAdjustChunk={chunkId => go("ajustar-portugues", chunkId)} save={save} />
+    if (book && view === "preparar-miolo") return <LayoutScreen key={book.id} book={book}
+      busy={busy || Boolean(books.activeProjectId && book.layout_job?.status !== "running")} onBack={back}
+      onGenerate={settings => void books.action("prepare-layout", settings)} />
     const running = book?.job?.status === "running" || book?.job?.status === "stopping"
     const savedNotice = saved && <Notice plain action={<Button onClick={() => back()}>Voltar ao livro</Button>}><strong>Ajuste salvo.</strong> Para atualizar o espanhol e os arquivos Word, volte ao livro e continue o processamento.</Notice>
     if (book?.current?.status === "approved" && view === "ajustar-portugues") return <AdjustPortugueseScreen key={`${book.current.id}-${book.revision}`} book={book} busy={busy} onBack={() => inBook("conferir")} onSaved={() => { inBook("conferir"); setPane("changes"); setSaved(true) }} save={save} />

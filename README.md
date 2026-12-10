@@ -62,6 +62,8 @@ Padrão explícito: **GPT 6.1 SOL, esforço low**, inclusive no `codex exec`. `R
 
 O DOCX é editado sobre a estrutura original, preservando propriedades, imagens e tabelas. O novo texto pode alterar paginação. A inserção de seções com notas vinculadas é bloqueada com orientação para exportar separadamente; a revisão/tradução do livro inteiro mantém suas notas. A preservação de estrutura não equivale a uma garantia de diagramação idêntica em todos os editores Word.
 
+**Preparar miolo** fica disponível quando os conversores isolados estão configurados. Use um Word já aprovado ou escolha o idioma na tela de entrega. A etapa guarda uma cópia do miolo, uma prova em PDF e um EPUB com navegação. É possível manter o tamanho do Word ou usar 16 × 23 cm e indicar o primeiro número de página. Confira na prova o sumário, a posição das imagens e as páginas apontadas pelo Revisor antes de publicar.
+
 A revisão é objetiva e conservadora. A segunda passagem da IA não é uma certificação de perfeição literária; a aprovação automática tem proveniência própria e não representa aceite humano. Glossário e contexto melhoram consistência, mas não substituem o aceite editorial do autor. Comece por um lote pequeno e confira o resultado antes do livro inteiro.
 
 ## Verificar

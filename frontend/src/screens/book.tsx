@@ -15,7 +15,7 @@ import { useIsMobile } from "@/lib/viewport"
 import { STAGE_NAMES, scopeLabel, termsLabel } from "@/lib/copy"
 import { CardTitle, Columns, NumberedList, PageTitle } from "@/screens/parts"
 
-export type BookView = "conferir" | "escolher-capitulos" | "orientacoes" | "glossario" | "observacoes" | "alertas" | "trechos" | "ajustar-espanhol" | "ajustar-texto" | "ajustar-portugues" | "recusar" | "revisar-manual" | "ajustar-manual" | "escrever-espanhol" | "novo-livro"
+export type BookView = "conferir" | "escolher-capitulos" | "orientacoes" | "glossario" | "observacoes" | "alertas" | "trechos" | "ajustar-espanhol" | "ajustar-texto" | "ajustar-portugues" | "recusar" | "revisar-manual" | "ajustar-manual" | "escrever-espanhol" | "novo-livro" | "preparar-miolo"
 
 type BookScreenProps = { book: BookDetail; busy: boolean; go: (view: BookView) => void }
 
@@ -67,6 +67,7 @@ export function ReadyScreen({ book, busy, go, onStart, onStartSpanish, onStartSe
             <Button block onClick={onStartSpanish} disabled={busy || locked} aria-describedby="espanhol-ajuda">Traduzir português já revisado</Button>
             <p id="espanhol-ajuda" className="rv-small rv-muted">Use o texto do Word como está. O Revisor vai traduzir e conferir o espanhol.</p>
           </div>}
+          {book.layout_available && !locked && <Button block onClick={() => go("preparar-miolo")}>Preparar miolo de um Word aprovado</Button>}
         </Card>}
         side={mobile ? undefined : <Card variant="outline" aria-labelledby="etapas-titulo">
           <CardTitle id="etapas-titulo">As quatro etapas</CardTitle>
@@ -170,6 +171,7 @@ export function DoneScreen({ book, busy, go, onDownload, onTranslate }: BookScre
           </Card>}
           <div className={cn("rv-stack", "rv-stack--sm")}>
             {portugueseOnly && <Button block onClick={onTranslate} disabled={busy}>Traduzir o português revisado</Button>}
+            {book.layout_available && <Button block onClick={() => go("preparar-miolo")}>Preparar miolo</Button>}
             <Button block onClick={() => go("conferir")}>Ver o texto e as correções</Button>
             <Button block onClick={() => go("novo-livro")}>Começar outro livro</Button>
           </div>

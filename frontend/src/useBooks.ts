@@ -56,7 +56,8 @@ export function useBooks() {
     async function poll() {
       try {
         const [result] = await Promise.all([loadDetail(controller.signal), refreshList(controller.signal)])
-        if (!controller.signal.aborted && result && (["running", "stopping"].includes(result.job?.status ?? "") || Boolean(activeProjectId))) timer = setTimeout(poll, 1200)
+        if (!controller.signal.aborted && result && (["running", "stopping"].includes(result.job?.status ?? "")
+          || result.layout_job?.status === "running" || Boolean(activeProjectId))) timer = setTimeout(poll, 1200)
 
       } catch (err) {
         if (!controller.signal.aborted) setError(err instanceof Error ? err.message : "Não foi possível carregar o livro.")
