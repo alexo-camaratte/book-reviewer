@@ -1,4 +1,4 @@
-import type { BookDetail, ProgressState } from "../book-types"
+import type { BookChunk, BookDetail, ProgressState } from "../book-types"
 
 // Which screen the book area shows (design/IMPLEMENTACAO.md, "Qual tela mostrar").
 export type BookScreen =
@@ -66,4 +66,14 @@ export function openProblems(book: BookDetail) {
     const chunk = book.chunks.find(item => item.id === problem.chunk_id)
     return !(chunk?.author_handled && chunk.translated)
   })
+}
+
+export function authorSpanishRows(chunk: Pick<BookChunk, "paragraphs" | "revised" | "translations" | "model_translations" | "author_paragraphs">) {
+  const hasModelTranslation = !chunk.translations && Boolean(chunk.model_translations)
+  const wanted = new Set(hasModelTranslation ? chunk.author_paragraphs : Object.keys(chunk.revised ?? {}))
+  const rows = chunk.paragraphs.flatMap((paragraph, index) => {
+    const id = String(paragraph.id)
+    return wanted.has(id) ? [{ id, position: index + 1, source: chunk.revised?.[id] ?? paragraph.text }] : []
+  })
+  return { hasModelTranslation, rows }
 }

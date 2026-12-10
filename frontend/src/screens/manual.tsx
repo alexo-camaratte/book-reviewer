@@ -10,6 +10,7 @@ import { Notice } from "@/components/ui/notice"
 import { Steps } from "@/components/ui/steps"
 import type { BookDetail } from "@/book-types"
 import { chunkChanges } from "@/lib/marks"
+import { authorSpanishRows } from "@/lib/screens"
 import { cn } from "@/lib/utils"
 import { useIsMobile } from "@/lib/viewport"
 import { CardTitle, Columns, PageTitle } from "@/screens/parts"
@@ -311,10 +312,8 @@ export function AuthorEditScreen({ book, busy, act, onBack, onApproved }: Author
 export function AuthorSpanishScreen({ book, busy, act, onBack, onSaved }: AuthorProps & { onSaved: () => void }) {
   const mobile = useIsMobile()
   const chunk = book.current!
-  // After the model translated what it accepted, the author writes only the paragraphs it declined.
-  const fromModel = !chunk.translations && chunk.model_translations ? chunk.model_translations : null
-  const wanted = fromModel ? chunk.author_paragraphs ?? [] : Object.keys(chunk.revised ?? {})
-  const [values, setValues] = useState<Record<string, string>>(fromModel ? Object.fromEntries(wanted.map(id => [id, ""])) : chunk.translations ?? Object.fromEntries(wanted.map(id => [id, ""])))
+  const { hasModelTranslation, rows } = authorSpanishRows(chunk)
+  const [values, setValues] = useState<Record<string, string>>(() => chunk.translations ?? Object.fromEntries(rows.map(({ id }) => [id, ""])))
   const [checked, setChecked] = useState(false)
   const index = book.chunks.findIndex(item => item.id === chunk.id)
   const empty = Object.entries(values).filter(([, text]) => !text.trim()).map(([id]) => id)
@@ -328,27 +327,26 @@ export function AuthorSpanishScreen({ book, busy, act, onBack, onSaved }: Author
       <div><TextLink variant="back" onClick={onBack}>Voltar sem salvar</TextLink></div>
       <div className="rv-stack rv-stack--sm">
         <PageTitle eyebrow={`Trecho ${index + 1} de ${book.chunks.length} · ${chunk.title}`}>Escrever o espanhol</PageTitle>
-        <p className="rv-muted">{fromModel
-          ? `O modelo traduziu o resto do trecho. Escreva só ${wanted.length === 1 ? "o parágrafo que ele recusou" : `os ${wanted.length} parágrafos que ele recusou`}; o que você escrever entra no Word em espanhol como está.`
-          : "Este trecho fica com você: o que você escrever entra no Word em espanhol como está. O português ao lado é só para consulta."}</p>
-        {!fromModel && !chunk.translations && <p className="rv-muted">Se preferir, volte e continue o processamento: o modelo traduz os parágrafos que aceitar e deixa aqui só os que recusar.</p>}
+        <p className="rv-muted">{hasModelTranslation
+          ? `Escreva ${rows.length === 1 ? "o parágrafo que falta" : `os ${rows.length} parágrafos que faltam`}. O texto que você salvar entra no Word em espanhol como está.`
+          : "Este trecho fica com você. O que você escrever entra no Word em espanhol como está. O português ao lado é só para consulta."}</p>
+        {!hasModelTranslation && !chunk.translations && <p className="rv-muted">Se preferir, volte e continue o processamento. O Revisor traduz o que conseguir e deixa aqui só os parágrafos que faltam.</p>}
       </div>
       <div className={cn("rv-bilingual", mobile && "rv-bilingual--stack")}>
-        {chunk.paragraphs.map((paragraph, position) => {
-          const id = String(paragraph.id)
+        {rows.map(({ id, position, source }) => {
           const field = `manual-es-${id}`
           return (
             <div key={id} className="rv-bilingual__row">
-              <p className={cn(mobile ? "book-text-mobile" : "book-text", "rv-muted")}>{chunk.revised?.[id] ?? paragraph.text}</p>
-              {fromModel && !wanted.includes(id) ? <p lang="es-419" className={mobile ? "book-text-mobile" : "book-text"}>{fromModel[id]}</p> : <Field id={field} label={`Parágrafo ${position + 1} em espanhol`} error={checked && empty.includes(id) ? "Escreva o parágrafo em espanhol." : undefined}>
-                <Textarea id={field} book lang="es-419" rows={Math.max(3, Math.ceil(((chunk.revised?.[id] ?? paragraph.text).length) / 60))} value={values[id] ?? ""} onChange={event => setValues({ ...values, [id]: event.target.value })} disabled={busy} aria-invalid={(checked && empty.includes(id)) || undefined} />
-              </Field>}
+              <p className={cn(mobile ? "book-text-mobile" : "book-text", "rv-muted")}>{source}</p>
+              <Field id={field} label={`Parágrafo ${position} em espanhol`} error={checked && empty.includes(id) ? "Escreva o parágrafo em espanhol." : undefined}>
+                <Textarea id={field} book lang="es-419" rows={Math.max(3, Math.ceil(source.length / 60))} value={values[id] ?? ""} onChange={event => setValues({ ...values, [id]: event.target.value })} disabled={busy} aria-invalid={(checked && empty.includes(id)) || undefined} />
+              </Field>
             </div>
           )
         })}
       </div>
       <div className={cn("rv-actions", mobile && "rv-actions--stack")}>
-        <Button variant="primary" size="lg" block={mobile} onClick={() => submit()} disabled={busy}>Salvar o espanhol</Button>
+        <Button variant="primary" size="lg" block={mobile} onClick={() => submit()} disabled={busy || rows.length === 0}>Salvar o espanhol</Button>
         <Button block={mobile} onClick={onBack} disabled={busy}>Cancelar</Button>
       </div>
     </>

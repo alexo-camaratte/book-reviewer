@@ -17,7 +17,7 @@ Abra http://127.0.0.1:4173. Ctrl+C encerra API e Vite. Portas alternativas: `BAC
 
 Importe o Word português e um destino espanhol opcional. Escolha livro inteiro ou seções, confira os critérios e salve. Processar livro completo ou Processar seções selecionadas executa as quatro fases e prepara ambos Word. Nenhum processamento começa apenas por iniciar o servidor.
 
-As quatro barras representam o estado salvo. Parar aguarda operações em andamento. Continuar processamento ou Tentar os trechos pendentes reaproveita resultados válidos. O modo manual permite conferir propostas, ajustar textos e decidir aprovações.
+As quatro barras representam o estado salvo. Parar aguarda operações em andamento. Continuar processamento ou Tentar os trechos pendentes reaproveita resultados válidos. O modo manual permite conferir propostas, ajustar textos e decidir aprovações. Em **Escrever o espanhol**, preencha os parágrafos pendentes pela numeração original. As traduções prontas entram no Word.
 
 Respostas inválidas têm no máximo duas tentativas por operação. Pendências mostram número/título/fase/motivo e deixam os demais trechos avançar. Português incompleto impede tradução; espanhol incompleto ou alertas remanescentes impedem entrega automática. Autenticação/transporte e conflitos de estado exigem atenção.
 
