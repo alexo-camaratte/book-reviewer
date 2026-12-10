@@ -12,6 +12,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, unquote, parse_qs, quote
 
 from revisor.workspace import BookWorkspace
+from revisor.manuscript_layout import LAYOUT_FORMATS
 from revisor.provider import DEFAULT_MODEL, codex_runner
 
 LOCAL_HOSTS = {'127.0.0.1', 'localhost', '::1'}
@@ -81,6 +82,16 @@ class Handler(BaseHTTPRequestHandler):
             except ValueError as error:
                 self.json(400,{'error':str(error)})
             return
+        if path.startswith('/downloads/layout/'):
+            try:
+                _, _, _, pid, language, extension = path.split('/')
+                file = self.workspace.layout_download(pid, language, extension)
+                disposition = 'inline' if extension == 'pdf' and parse_qs(urlsplit(self.path).query).get('preview') == ['1'] else 'attachment'
+                self.send_bytes(200, file.read_bytes(), LAYOUT_FORMATS[extension],
+                                Content_Disposition=f'{disposition}; filename="miolo-{language}.{extension}"')
+            except (ValueError, FileNotFoundError) as error:
+                self.json(400, {'error': str(error)})
+            return
         if path == '/healthz':
             self.json(200, {'ready': True})
             return
@@ -148,6 +159,8 @@ class Handler(BaseHTTPRequestHandler):
         _, _, pid, operation = pieces
         if operation=='configure': return self.workspace.configure(pid,data)
         if operation=='start': return self.workspace.start(pid,data.get('task'),limit=data.get('limit'),chunk_id=data.get('chunk_id'))
+        if operation=='prepare-layout': return self.workspace.start_layout(
+            pid, data.get('language'), data.get('page_start'), data.get('trim'), from_source=data.get('from_source', False))
         if operation=='stop': self.workspace.stop(pid)
         elif operation=='approve': self.workspace.approve(pid,data.get('chunk_id'),data.get('proposal_id'),revised=data.get('revised'))
         elif operation=='approve-all': self.workspace.approve_all(pid,expected_revision=data.get('revision'))

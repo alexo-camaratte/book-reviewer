@@ -23,6 +23,7 @@ O texto do livro, os nomes de capítulo e os números são exemplos inventados.
 | `acompanhar.html` | Processamento rodando. Depois das quatro etapas, enquanto os arquivos Word são gerados e conferidos, o título vira "Preparando os arquivos Word" e uma linha com spinner mostra o tempo de trabalho. | "Ver o texto e as correções" → `conferir` |
 | `acompanhar-claro.html` | A mesma tela no tema claro. | |
 | `livro-pronto.html` | Os Word pedidos estão prontos. Quando só o português foi revisado, oferece tradução a partir dele. | "Ler as observações" → `observacoes`; "Ver o texto e as correções" → `conferir`; "Começar outro livro" → `novo-livro` |
+| Preparar miolo | Tela secundária aberta após a entrega ou a partir de um Word já aprovado. | Separar configurações da prova e dos arquivos. Oferecer idioma, tamanho, primeira página e links de Word, PDF e EPUB junto dos avisos. |
 
 ## 2. Antes de começar e opções
 

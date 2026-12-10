@@ -22,6 +22,7 @@ from revisor.docx import spelling_styles
 from revisor.book_terms import canonical_glossary, contains_target, source_terms
 from revisor.docx.editable import MAX_ARCHIVE, edit_document, inspect_document, splice_sections
 from revisor.docx.reader import parse_xml, extract_docx_metadata
+from revisor.manuscript_layout import LAYOUT_FORMATS, build_layout, layout_available
 from revisor.provider import DEFAULT_MODEL, InvalidModelResponse, codex_runner
 
 
@@ -66,6 +67,11 @@ class BookWorkspace:
             job = read_json(file)
             if job['status'] in {'running', 'stopping'}:
                 job['status'] = 'interrupted'; job['message'] = 'Execução interrompida. Retome a partir do progresso salvo.'
+                save_json(file, job)
+        for file in self.root.glob('*/layout-job.json'):
+            job = read_json(file)
+            if job['status'] == 'running':
+                job.update(status='failed', message='A prova foi interrompida. Você pode gerar outra.')
                 save_json(file, job)
 
     def close(self):
@@ -239,6 +245,10 @@ class BookWorkspace:
                 and (portuguese_only or (not warnings and all(self._es_checked(project,state,c) for c in state['chunks'])))) else None
             if automatic_result:
                 automatic_result=automatic_result | {'files':{language:artifact | {'filename':self._download_filename(project,language)} for language,artifact in automatic_result['files'].items()}}
+            layout_job_path = folder/'layout-job.json'
+            layout_job = read_json(layout_job_path) if layout_job_path.is_file() else None
+            layouts = {language: layout for language in ('pt-BR', 'es')
+                       if (layout := self._current_layout(folder, state, language)) is not None}
             return {'id':pid, 'name':project['name'], 'filename':project['filename'], 'author':project.get('author'),
                     'destination_filename':project['destination_filename'], 'settings':project['settings'],
                     'sections':project['document']['sections'], 'model':self.model, 'reasoning_effort':'low', 'locale':'es-419',
@@ -247,6 +257,7 @@ class BookWorkspace:
                     'chunks':[{'id':c['id'], 'title':c['title'], 'status':c['status'], 'translated':bool(c.get('translations')), 'corrections':len(c.get('edits') or []), 'author_handled':bool(c.get('author_handled'))} for c in state['chunks']],
                     'job':job,
                     'automatic_result':automatic_result,
+                    'layout_available':layout_available(), 'layout_job':layout_job, 'layouts':layouts,
                     'glossary':self._glossary(project,state),
                     'consistency_warnings':warnings, 'revision':state['revision']}
 
@@ -944,6 +955,8 @@ class BookWorkspace:
     def stop(self, pid):
         with self.lock:
             if not self.active_job or self.active_job['project_id'] != pid: raise ValueError('Não há lote ativo neste trabalho.')
+            if self.active_job['task'] == 'layout':
+                raise ValueError('Aguarde a geração da prova. A revisão continua guardada.')
             self.active_job['stop_requested']=True; self.active_job['status']='stopping'
             self.active_job['message']='Parando após concluir as operações em andamento…'
             save_json(self._folder(pid)/'job.json',self.active_job)
@@ -1080,3 +1093,81 @@ class BookWorkspace:
         if not output.is_file() or not manifest.is_file(): raise ValueError('Gere o Word antes de baixar.')
         if read_json(manifest)['revision'] != state['revision']: raise ValueError('O livro mudou. Gere novamente o Word para baixar a versão atual.')
         return output
+
+    def start_layout(self, pid, language, page_start, trim, *, from_source=False):
+        if (language not in {'pt-BR', 'es'} or trim not in {'original', '16x23'}
+                or type(page_start) is not int or not 1 <= page_start <= 99999
+                or type(from_source) is not bool):
+            raise ValueError('Escolha o idioma, o formato e uma página inicial entre 1 e 99999.')
+        if not layout_available():
+            raise ValueError('Os conversores do miolo ainda não estão disponíveis neste servidor.')
+        with self.lock:
+            self._idle()
+            folder, project, state = self._load(pid)
+            if not from_source:
+                self.download_path(pid, language)
+            job = {'id': uuid.uuid4().hex, 'project_id': pid, 'task': 'layout', 'status': 'running',
+                   'language': language, 'page_start': page_start, 'trim': trim, 'revision': state['revision'],
+                   'from_source': from_source, 'message': 'Gerando a prova e o EPUB…'}
+            save_json(folder/'layout-job.json', job)
+            self.active_job = job
+            self.thread = Thread(target=self._run_layout, args=(folder, project, job), daemon=True)
+            self.thread.start()
+            return copy.deepcopy(job)
+
+    def _run_layout(self, folder, project, job):
+        language = job['language']
+        receipt_path = folder/f'layout-{language}.json'
+        destination = folder/'layouts'/job['id']
+        try:
+            with tempfile.TemporaryDirectory(prefix='revisor-layout-') as temporary:
+                staging = Path(temporary)
+                source = staging/'origem.docx'
+                with self.lock:
+                    approved = folder/'source.docx' if job['from_source'] else self.download_path(project['id'], language)
+                    shutil.copyfile(approved, source)
+                findings = build_layout(source, staging, title=project['name'], author=project.get('author'),
+                                        language=language, page_start=job['page_start'], trim=job['trim'])
+                destination.mkdir(parents=True)
+                for extension in LAYOUT_FORMATS:
+                    shutil.copyfile(staging/f'miolo.{extension}', destination/f'miolo.{extension}')
+                result = findings | {key:job[key] for key in ('id', 'language', 'page_start', 'trim', 'revision')}
+                with self.lock:
+                    _, _, state = self._load(project['id'])
+                    if job['revision'] != state['revision']:
+                        raise ValueError('O livro mudou enquanto a prova era gerada. Gere a prova novamente.')
+                    previous = read_json(receipt_path) if receipt_path.is_file() else {}
+                    save_json(receipt_path, result | {'previous_id': previous.get('id')})
+                    if re.fullmatch(r'[a-f0-9]{32}', previous.get('previous_id') or ''):
+                        shutil.rmtree(folder/'layouts'/previous['previous_id'], ignore_errors=True)
+                    job.update(status='completed', message='Miolo, prova em PDF e EPUB disponíveis.')
+        except Exception as error:
+            shutil.rmtree(destination, ignore_errors=True)
+            job.update(status='failed', message=str(error) if isinstance(error, ValueError)
+                       else 'Não foi possível concluir o miolo. Tente gerar a prova novamente.')
+        finally:
+            with self.lock:
+                save_json(folder/'layout-job.json', job)
+                self.active_job = None
+
+    def _current_layout(self, folder, state, language):
+        receipt_path = folder/f'layout-{language}.json'
+        if receipt_path.is_file():
+            result = read_json(receipt_path)
+            if result['revision'] == state['revision']:
+                return result | {'files': {extension: f'/downloads/layout/{folder.name}/{language}/{extension}'
+                                          for extension in LAYOUT_FORMATS}}
+        return None
+
+    def layout_download(self, pid, language, extension):
+        if language not in {'pt-BR', 'es'} or extension not in LAYOUT_FORMATS:
+            raise ValueError('Arquivo de miolo inválido.')
+        with self.lock:
+            folder, _, state = self._load(pid)
+            result = self._current_layout(folder, state, language)
+            if not result or not re.fullmatch(r'[a-f0-9]{32}', result['id']):
+                raise ValueError('Prepare o miolo da revisão atual antes de baixar.')
+            output = folder/'layouts'/result['id']/f'miolo.{extension}'
+            if not output.is_file():
+                raise ValueError('O arquivo do miolo não está disponível. Gere a prova novamente.')
+            return output
