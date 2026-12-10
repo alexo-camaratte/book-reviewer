@@ -38,6 +38,12 @@ def save_json(path, value):
 
 CHUNK_PARAGRAPHS = 32
 CHUNK_CHARS = 9000
+AUTOMATIC_TASKS = ('automatic', 'automatic-es', 'automatic-selective', 'automatic-pt')
+SELECTIVE_CHECK_VERSION = 1
+MODEL_REFUSAL = re.compile(
+    r'^(?:lo siento[,.:; ]+)?(?:no puedo|no me es posible)\s+'
+    r'(?:traducir|proporcionar|ayudarte|ayudar con|procesar)\b', re.IGNORECASE,
+)
 
 
 class BookWorkspace:
@@ -209,6 +215,9 @@ class BookWorkspace:
             if current:
                 enriched = copy.deepcopy(current)
                 enriched['spanish_checked']=self._es_checked(project,state,current)
+                if enriched['spanish_checked']:
+                    enriched['spanish_check_method'] = ('author' if current.get('author_handled')
+                        else current.get('checks', {}).get('es', {}).get('method', 'model'))
                 enriched['paragraphs'] = [selected[i] for i in current['paragraph_ids']]
                 enriched['original_text'] = '\n\n'.join(p['text'] for p in enriched['paragraphs'])
                 enriched['revised_text'] = '\n\n'.join(current.get('revised',{}).get(str(p['id']),p['text']) for p in enriched['paragraphs'])
@@ -223,7 +232,11 @@ class BookWorkspace:
                     match=next(((i,c) for i,c in enumerate(state['chunks'],1) if c['id']==problem['chunk_id']),None)
                     if match: problem.update(index=match[0],title=match[1]['title'])
             warnings=self._warnings(project,state)
-            automatic_result=state.get('automatic_result') if (state.get('automatic_result',{}).get('revision') == state['revision'] and all(c['status']=='approved' and self._es_checked(project,state,c) for c in state['chunks']) and not warnings) else None
+            result = state.get('automatic_result', {})
+            portuguese_only = result.get('mode') == 'automatic-pt'
+            automatic_result = result if (result.get('revision') == state['revision']
+                and all(c['status'] == 'approved' for c in state['chunks'])
+                and (portuguese_only or (not warnings and all(self._es_checked(project,state,c) for c in state['chunks'])))) else None
             if automatic_result:
                 automatic_result=automatic_result | {'files':{language:artifact | {'filename':self._download_filename(project,language)} for language,artifact in automatic_result['files'].items()}}
             return {'id':pid, 'name':project['name'], 'filename':project['filename'], 'author':project.get('author'),
@@ -269,11 +282,70 @@ class BookWorkspace:
     def _es_signature(self, project, state, chunk):
         return self._digest([chunk.get('revised'),chunk.get('translations'),self._glossary(project,state)])
 
-    def _es_checked(self, project, state, chunk):
+    def _es_checked(self, project, state, chunk, *, accept_selective=True):
         if chunk.get('author_handled'): return bool(chunk.get('translations'))  # The author's Spanish is final.
         receipt=chunk.get('checks',{}).get('es',{})
+        if receipt.get('method') == 'software':
+            if not accept_selective or receipt.get('version') != SELECTIVE_CHECK_VERSION:
+                return False
         return (bool(chunk.get('translations')) and receipt.get('signature')==self._es_signature(project,state,chunk)
                 and receipt.get('issues')==[] and receipt.get('prompt_version')==book_prompts.VERSION)
+
+    def selective_check_targets(self, pid, language):
+        """Validate coverage locally and reserve the independent model for flagged and sampled chunks."""
+        with self.lock:
+            folder, project, state = self._load(pid)
+            source = {str(p['id']): p['text'] for p in project['document']['paragraphs']}
+            warnings = {warning['chunk_id'] for warning in self._warnings(project, state)} if language == 'es' else set()
+            targets = []
+            changed = False
+            for index, chunk in enumerate(state['chunks']):
+                receipt = chunk.get('checks', {}).get(language)
+                ids = [str(i) for i in chunk['paragraph_ids']]
+                if language == 'pt':
+                    if chunk['status'] != 'ready':
+                        continue
+                    before = {eid: source[eid] for eid in ids}
+                    after = chunk.get('revised', {})
+                    task = 'review'
+                    suspects = (any(not change['replacement'] and len(change['original'].split()) > 2
+                                    for change in chunk.get('edits', []))
+                                or not chunk.get('paragraph_proposals'))
+                else:
+                    after = chunk.get('translations', {})
+                    if not after or chunk.get('author_handled'):
+                        continue
+                    if chunk['id'] not in warnings and self._es_checked(project, state, chunk):
+                        continue
+                    before = chunk.get('revised', {})
+                    task = 'translate'
+                    suspects = any(MODEL_REFUSAL.match(text.strip()) for text in after.values())
+                # Book positions remain stable across stop/resume. Always inspect the first block,
+                # then one in every ten, plus any structural or consistency warning.
+                safe = (set(ids) == set(before) == set(after)
+                        and all(after[eid].strip()
+                                and re.findall(r'[\n\t]', before[eid]) == re.findall(r'[\n\t]', after[eid])
+                                and sorted(re.findall(r'\d+', before[eid])) == sorted(re.findall(r'\d+', after[eid]))
+                                for eid in ids))
+                if (not safe or suspects or index % 10 == 0 or chunk['id'] in warnings or receipt
+                        or not chunk.get('provenance', {}).get(task)):
+                    targets.append(chunk['id'])
+                    continue
+                now = time.time()
+                signature = self._digest(after) if language == 'pt' else self._es_signature(project, state, chunk)
+                chunk.setdefault('checks', {})[language] = {
+                    'method': 'software', 'version': SELECTIVE_CHECK_VERSION,
+                    'prompt_version': book_prompts.VERSION, 'signature': signature, 'issues': [], 'at': now,
+                }
+                if language == 'pt':
+                    chunk.update(status='approved', approval_mode='automatic', approved_at=now)
+                state['audit'].append({'action': 'selective-software-check', 'language': language,
+                                       'chunk': chunk['id'], 'at': now})
+                changed = True
+            if changed:
+                state['revision'] += 1
+                save_json(folder/'state.json', state)
+            return targets
 
     def _operate(self, pid, chunk_id, task, *, glossary=None, validation_feedback='', paragraph_output=False):
         if task not in {'review','translate'}: raise ValueError('Operação editorial inválida.')
@@ -591,16 +663,20 @@ class BookWorkspace:
             state['audit'].append({'action':'notes-read','ids':ids,'read':read,'at':time.time()})
             save_json(folder/'state.json',state)
 
-    def _deliver_automatic(self,pid):
+    def _deliver_automatic(self,pid, *, mode='automatic'):
         with self.lock:
             folder, project, state=self._load(pid)
-            if any(c['status']!='approved' or not self._es_checked(project,state,c) for c in state['chunks']):
+            if any(c['status'] != 'approved' for c in state['chunks']):
+                raise ValueError('A revisão em português precisa cobrir todo o escopo antes da entrega.')
+            portuguese_only = mode == 'automatic-pt'
+            if not portuguese_only and any(not self._es_checked(project,state,c) for c in state['chunks']):
                 raise ValueError('A revisão bilíngue precisa cobrir todo o escopo antes da entrega.')
-            if self._warnings(project,state):
+            if not portuguese_only and self._warnings(project,state):
                 raise ValueError('Há alertas de variante regional ou glossário. Confira os trechos e retome antes da entrega automática.')
-            files={language:self._export(pid,language) for language in ('pt-BR','es')}
+            languages = ('pt-BR',) if portuguese_only else ('pt-BR', 'es')
+            files={language:self._export(pid,language) for language in languages}
             state['automatic_result']={'revision':state['revision'],'files':files,'completed_at':time.time(),
-                                       'mode':'automatic','locale':'es-419'}
+                                       'mode':mode,'locale':'es-419'}
             notes=self._editorial_notes(project,state)
             if notes:
                 notes_path=folder/'deliverables'/'observacoes-editoriais.json'
@@ -767,7 +843,7 @@ class BookWorkspace:
 
     def _targets(self, state, task):
         if not state['chunks']: raise ValueError('Selecione o escopo e salve antes de iniciar.')
-        if task=='automatic': return [c['id'] for c in state['chunks']]
+        if task in AUTOMATIC_TASKS: return [c['id'] for c in state['chunks']]
         if task=='review': return [c['id'] for c in state['chunks'] if c['status'] in {'pending','rejected'}]
         if task!='translate': raise ValueError('Operação de lote inválida.')
         if any(c['status']!='approved' for c in state['chunks']):
@@ -801,14 +877,35 @@ class BookWorkspace:
             state['revision']+=1
             save_json(folder/'state.json',state)
 
+    def _accept_imported_portuguese(self, folder, project, state):
+        chunks = state['chunks']
+        if all(chunk['status'] == 'approved' for chunk in chunks):
+            return
+        if any(chunk['status'] != 'pending' for chunk in chunks):
+            raise ValueError('Este livro já tem trabalho em português. Termine a revisão em andamento ou importe outra cópia.')
+        source = {p['id']: p['text'] for p in project['document']['paragraphs']}
+        accepted_at = time.time()
+        for chunk in chunks:
+            chunk.update(status='approved', approval_mode='imported', approved_at=accepted_at,
+                         revised={str(i): source[i] for i in chunk['paragraph_ids']}, edits=[])
+        state['audit'].append({'action': 'accept-imported-portuguese', 'at': accepted_at,
+                               'source_sha256': project['document']['sha256'], 'chunks': len(chunks)})
+        state['revision'] += 1
+        save_json(folder/'state.json', state)
+
     def start(self, pid, task, *, limit=None, chunk_id=None):
         if limit is not None and (type(limit) is not int or not 1 <= limit <= 100000):
             raise ValueError('O limite deve ser um inteiro positivo.')
         with self.lock:
-            self._idle(); folder, _, state = self._load(pid)
+            self._idle(); folder, project, state = self._load(pid)
             targets = self._targets(state,task)
-            if task=='automatic' and (limit is not None or chunk_id is not None):
+            if task in AUTOMATIC_TASKS and (limit is not None or chunk_id is not None):
                 raise ValueError('O processamento automático usa todo o escopo selecionado; limite de lote pertence ao modo manual.')
+            if task == 'automatic-es':
+                self._accept_imported_portuguese(folder, project, state)
+            elif (task == 'automatic' and all(c['status'] == 'approved' for c in state['chunks'])
+                  and any(c.get('approval_mode') == 'imported' for c in state['chunks'])):
+                task = 'automatic-es'
             if chunk_id:
                 if chunk_id not in targets: raise ValueError('Este trecho não está disponível para a operação.')
                 targets = [chunk_id]
@@ -824,7 +921,7 @@ class BookWorkspace:
     def _run_job(self, pid, targets, job):
         folder = self._folder(pid)
         try:
-            if job['task']=='automatic':
+            if job['task'] in AUTOMATIC_TASKS:
                 run_automatic(self,pid,job)
                 return
             for chunk_id in targets:
@@ -948,12 +1045,20 @@ class BookWorkspace:
             output = folder / 'deliverables' / ('livro-revisado-ptbr.docx' if language=='pt-BR' else 'livro-espanhol-latinoamericano.docx')
             settings = project['settings']
             sections = [s for s in project['document']['sections'] if s['key'] in settings['section_ids']]
-            if language=='es' and project['destination']:
+            source = folder/'source.docx'
+            imported_unchanged = (language == 'pt-BR' and any(c.get('approval_mode') == 'imported' for c in state['chunks'])
+                                  and all(p['id'] not in values or values[p['id']] == p['text']
+                                          for p in project['document']['paragraphs']))
+            if imported_unchanged:
+                output.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(source, output)
+            elif language=='es' and project['destination']:
                 splice_sections(folder/'source.docx',folder/'destination.docx',output,sections,values)
             else:
                 only = {pid for s in sections for pid in range(s['start'],s['end']+1)} if language=='es' and settings['scope']=='sections' else None
                 edit_document(folder/'source.docx',output,values,only_ids=only,language='es-MX' if language=='es' else None)
-            spelling_styles.apply(output, self._spelling_styles(project,self._protected(project,state)))
+            if not imported_unchanged:
+                spelling_styles.apply(output, self._spelling_styles(project,self._protected(project,state)))
             self._validate_word(output)
             manifest = {'project':pid,'language':language,'source_sha256':project['document']['sha256'],
                         'destination_sha256':project['destination']['sha256'] if project['destination'] else None,

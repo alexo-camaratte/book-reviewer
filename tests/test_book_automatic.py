@@ -75,6 +75,83 @@ class AutomaticBookTests(unittest.TestCase):
         self.assertIsNone(detail['automatic_result'])
         self.assertEqual(set(self.calls), {'review'})
 
+    def test_reviewed_input_translates_and_checks_only_spanish(self):
+        original = self.source.read_bytes()
+        self.ws.start(self.pid, 'automatic-es')
+        self.ws.thread.join(5)
+        self.assertFalse(self.ws.thread.is_alive())
+        detail = self.ws.detail(self.pid)
+        self.assertEqual(detail['job']['status'], 'completed', detail['job']['message'])
+        self.assertEqual(set(self.calls), {'translate', 'check_es'})
+        self.assertEqual(detail['progress']['checked_percent'], 100)
+        self.assertEqual(Path(detail['automatic_result']['files']['pt-BR']['path']).read_bytes(), original)
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual(detail['current']['approval_mode'], 'imported')
+        state = read_json(self.ws._folder(self.pid)/'state.json')
+        self.assertIn('accept-imported-portuguese', [entry['action'] for entry in state['audit']])
+        calls = list(self.calls)
+        self.assertTrue(self.run_job()['automatic_result'])
+        self.assertEqual(self.calls, calls)
+        self.assertEqual(self.ws.detail(self.pid)['job']['task'], 'automatic-es')
+
+    def test_direct_translation_does_not_overwrite_existing_portuguese_proposals(self):
+        self.ws.run_sync(self.pid, 'review', limit=1)
+        path = self.ws._folder(self.pid)/'state.json'
+        before = path.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'já tem trabalho em português'):
+            self.ws.start(self.pid, 'automatic-es')
+        self.assertEqual(path.read_bytes(), before)
+
+    def test_selective_workflow_checks_sample_and_preserves_both_outputs(self):
+        self.ws.runner = self.record_clean_runner
+        self.ws.start(self.pid, 'automatic-selective')
+        self.ws.thread.join(5)
+        detail = self.ws.detail(self.pid)
+        self.assertEqual(detail['job']['status'], 'completed', detail['job']['message'])
+        self.assertEqual(self.calls.count('review'), 4)
+        self.assertEqual(self.calls.count('translate'), 4)
+        self.assertEqual(self.calls.count('check_pt'), 1)
+        self.assertEqual(self.calls.count('check_es'), 1)
+        self.assertEqual(set(detail['automatic_result']['files']), {'pt-BR', 'es'})
+        self.assertEqual(self.ws.download_path(self.pid, 'es'), Path(detail['automatic_result']['files']['es']['path']))
+        self.calls.clear()
+        self.ws.start(self.pid, 'automatic-selective')
+        self.ws.thread.join(5)
+        self.assertEqual(self.calls, [])
+
+    def record_clean_runner(self, **kwargs):
+        data = json.loads(kwargs['prompt'].split('INPUT_JSON\n')[1])
+        self.calls.append(data['task'])
+        response = automatic_runner(**kwargs)
+        if data['task'] == 'translate':
+            for item in response['translations']:
+                item['text'] = item['text'].replace('vosotros llegaron', 'ustedes llegaron')
+        return response
+
+    def test_selective_portuguese_only_delivers_a_current_word_without_calling_translation(self):
+        self.ws.runner = self.record_clean_runner
+        self.ws.start(self.pid, 'automatic-pt')
+        self.ws.thread.join(5)
+        detail = self.ws.detail(self.pid)
+        self.assertEqual(detail['job']['status'], 'completed', detail['job']['message'])
+        self.assertEqual(set(self.calls), {'review', 'check_pt'})
+        self.assertEqual(set(detail['automatic_result']['files']), {'pt-BR'})
+        self.assertTrue(self.ws.download_path(self.pid, 'pt-BR').is_file())
+        self.calls.clear()
+        self.ws.start(self.pid, 'automatic-es')
+        self.ws.thread.join(5)
+        self.assertEqual(set(self.calls), {'translate', 'check_es'})
+        self.assertEqual(set(self.ws.detail(self.pid)['automatic_result']['files']), {'pt-BR', 'es'})
+
+    def test_selective_workflow_escalates_region_warning_outside_sample(self):
+        self.ws.start(self.pid, 'automatic-selective')
+        self.ws.thread.join(5)
+        detail = self.ws.detail(self.pid)
+        self.assertEqual(detail['job']['status'], 'completed', detail['job']['message'])
+        self.assertEqual(self.calls.count('check_pt'), 1)
+        self.assertEqual(self.calls.count('check_es'), 2)
+        self.assertEqual(detail['consistency_warnings'], [])
+
     @staticmethod
     def overlapping_response(data):
         paragraph = next(p for p in data['paragraphs'] if 'estavam' in p.get('draft', p['text']))
