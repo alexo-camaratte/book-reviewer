@@ -260,10 +260,13 @@ def layout_available():
 
 def _convert(folder, program, *arguments):
     sandbox = shutil.which(os.environ.get('REVIEW_LAYOUT_SANDBOX') or 'bwrap')
+    # Bubblewrap mounts a fresh filesystem here. The host's temporary directory is inaccessible.
+    private_tmp_mount = '/tmp'  # nosec B108
     command = [sandbox, '--unshare-all', '--die-with-parent', '--new-session', '--clearenv',
                '--ro-bind', '/usr', '/usr', '--symlink', 'usr/bin', '/bin',
                '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64',
-               '--dev', '/dev', '--proc', '/proc', '--tmpfs', '/tmp',
+               '--dev', '/dev', '--proc', '/proc',
+               '--tmpfs', private_tmp_mount,
                '--ro-bind-try', '/etc/fonts', '/etc/fonts',
                '--ro-bind-try', '/etc/libreoffice', '/etc/libreoffice',
                '--bind', str(folder), '/work', '--chdir', '/work',
